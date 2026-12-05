@@ -1,7 +1,7 @@
 terraform {
   required_providers {
     aws = {
-      source  = "hashicorp/aws"
+      source = "hashicorp/aws"
     }
   }
 }
@@ -68,10 +68,29 @@ resource "aws_instance" "server" {
   }
 }
 
+data "aws_db_instance" "rds_database" {
+  db_instance_identifier = "database-1"
+}
+
+#Allow EC2 to connect to PostgreSQL on RDS
+resource "aws_vpc_security_group_ingress_rule" "rds_from_ec2" {
+
+  security_group_id = data.aws_db_instance.rds_database.vpc_security_groups[0]
+
+  referenced_security_group_id = aws_security_group.server_sg.id
+
+  ip_protocol = "tcp"
+  from_port   = 5432
+  to_port     = 5432
+
+  description = "Allow PostgreSQL connections from ReactionLab EC2"
+}
+
+
 # Creates an elastic IP address and associates it with the backend server
 resource "aws_eip" "server_eip" {
   instance = aws_instance.server.id
-  domain = "vpc"
+  domain   = "vpc"
 }
 
 # Output the public IP address
