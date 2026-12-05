@@ -13,11 +13,11 @@ variable "instance_name" {
 variable "instance_type" {
   description = "The EC2 instance's type"
   type        = string
-  default     = "t2.micro"		# Standard free tier type
+  default     = "t2.micro" # Standard free tier type
 }
 
 variable "app_port" {
   description = "The HTTP binding port"
-  type = number
-  default = 8000
+  type        = number
+  default     = 80
 }

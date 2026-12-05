@@ -55,9 +55,13 @@ resource "aws_instance" "server" {
   ami           = data.aws_ssm_parameter.ubuntu_ami.value
   instance_type = var.instance_type
 
-  vpc_security_group_ids = [aws_security_group.server_sg.id]
+  vpc_security_group_ids = [
+    aws_security_group.server_sg.id
+  ]
 
-  user_data = file("user_data.tpl")
+  user_data = templatefile("${path.module}/user_data.tpl", {
+    app_port = var.app_port
+  })
 
   tags = {
     Name = var.instance_name
