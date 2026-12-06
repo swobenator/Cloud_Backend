@@ -6,7 +6,14 @@ import logging
 import io
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 import pandas
+import os
+from datetime import datetime, timedelta, timezone
+import bcrypt
+import jwt
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 logging.basicConfig(filename='server.log', encoding='utf-8', level=logging.DEBUG)
 
@@ -33,6 +40,164 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+# HTTP Bearer authentication
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_jwt_secret():
+    secret = os.environ.get("JWT_SECRET_KEY")
+
+    if not secret:
+        raise HTTPException(
+            status_code=500,
+            detail="JWT signing key is not configured"
+        )
+
+    return secret
+
+
+# Generate JWT token
+def create_access_token(user_id: int):
+
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=60)
+
+    payload = {
+        "sub": str(user_id),
+        "exp": expires_at
+    }
+
+    return jwt.encode(
+        payload,
+        get_jwt_secret(),
+        algorithm="HS256"
+    )
+
+
+#Retrieve the authenticated user
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db)):
+
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            get_jwt_secret(),
+            algorithms=["HS256"]
+        )
+        user_id = int(payload.get("sub"))
+    except (jwt.InvalidTokenError, ValueError, TypeError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    user = db.query(models.User).filter(
+        models.User.id == user_id
+    ).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="User no longer exists"
+        )
+    return user
+
+
+# REGISTER USER
+@app.post(
+    "/api/auth/register",
+    response_model=schemas.UserResponse,
+    status_code=201
+)
+def register_user(
+    user: schemas.UserCreate,
+    db: Session = Depends(get_db)
+):
+
+    username = user.username.strip().lower()
+    email = user.email.strip().lower()
+
+    existing_user = db.query(models.User).filter(
+        or_(
+            models.User.username == username,
+            models.User.email == email
+        )
+    ).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=409,
+            detail="Username or email already registered"
+        )
+
+    password_hash = bcrypt.hashpw(
+        user.password.encode("utf-8"),
+        bcrypt.gensalt(rounds=12)
+    ).decode("utf-8")
+
+    new_user = models.User(
+        username=username,
+        email=email,
+        password_hash=password_hash
+    )
+
+    try:
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Username or email already registered"
+        )
+
+    return new_user
+
+
+# LOGIN USER
+@app.post(
+    "/api/auth/login",
+    response_model=schemas.TokenResponse
+)
+def login_user(
+    credentials: schemas.LoginRequest,
+    db: Session = Depends(get_db)
+):
+
+    identifier = credentials.identifier.strip().lower()
+
+    user = db.query(models.User).filter(or_(models.User.username == identifier, models.User.email == identifier)).first()
+
+    if user is None or not bcrypt.checkpw(credentials.password.encode("utf-8"), user.password_hash.encode("utf-8")):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username/email or password"
+        )
+
+    access_token = create_access_token(user.id)
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer"
+    }
+
+
+# GET CURRENT USER PROFILE
+@app.get("/api/users/me",response_model=schemas.UserResponse)
+def get_my_profile(current_user: models.User = Depends(get_current_user)):
+    return current_user
+
 
 # CREATE - Add a new item
 @app.post("/items/", response_model=schemas.Item)
