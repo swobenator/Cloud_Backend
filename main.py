@@ -4,13 +4,13 @@ from database import SessionLocal, engine
 from fastapi.middleware.cors import CORSMiddleware
 import logging
 import io
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Query
 import pandas
 import os
 from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from sqlalchemy.exc import IntegrityError
 
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -112,7 +112,7 @@ def get_current_user(
     return user
 
 
-# REGISTER USER
+#Register User
 @app.post(
     "/api/auth/register",
     response_model=schemas.UserResponse,
@@ -165,7 +165,7 @@ def register_user(
     return new_user
 
 
-# LOGIN USER
+#Login User
 @app.post(
     "/api/auth/login",
     response_model=schemas.TokenResponse
@@ -193,10 +193,179 @@ def login_user(
     }
 
 
-# GET CURRENT USER PROFILE
+#Get Current User Profile
 @app.get("/api/users/me",response_model=schemas.UserResponse)
 def get_my_profile(current_user: models.User = Depends(get_current_user)):
     return current_user
+
+
+
+#Create Reaction Attempt
+@app.post(
+    "/api/reactions",
+    response_model=schemas.ReactionAttemptResponse,
+    status_code=201
+)
+def create_reaction(
+    attempt: schemas.ReactionAttemptCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    db_attempt = models.ReactionAttempt(
+        user_id=current_user.id,
+        reaction_time_ms=attempt.reaction_time_ms
+    )
+
+    db.add(db_attempt)
+    db.commit()
+    db.refresh(db_attempt)
+
+    return db_attempt
+
+
+#Get Personal Reaction History
+@app.get(
+    "/api/reactions/me",
+    response_model=list[schemas.ReactionAttemptResponse]
+)
+def get_reaction_history(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    return (
+        db.query(models.ReactionAttempt)
+        .filter(models.ReactionAttempt.user_id == current_user.id)
+        .order_by(models.ReactionAttempt.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+
+#Get Personal Best
+@app.get(
+    "/api/reactions/best",
+    response_model=schemas.ReactionBestResponse
+)
+def get_personal_best(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    best = (
+        db.query(func.min(models.ReactionAttempt.reaction_time_ms))
+        .filter(models.ReactionAttempt.user_id == current_user.id)
+        .scalar()
+    )
+
+    return {"best_reaction_time_ms": best}
+
+
+#Delete Own Reaction Attempt
+@app.delete("/api/reactions/{attempt_id}")
+def delete_reaction(
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    attempt = (
+        db.query(models.ReactionAttempt)
+        .filter(
+            models.ReactionAttempt.id == attempt_id,
+            models.ReactionAttempt.user_id == current_user.id
+        )
+        .first()
+    )
+
+    if attempt is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Reaction attempt not found"
+        )
+
+    db.delete(attempt)
+    db.commit()
+
+    return {"message": "Reaction attempt deleted successfully"}
+
+
+#Global Leaderboard
+@app.get(
+    "/api/leaderboard",
+    response_model=list[schemas.LeaderboardEntry]
+)
+def get_leaderboard(
+    limit: int = Query(10, ge=1, le=100),
+    db: Session = Depends(get_db)
+):
+    results = (
+        db.query(
+            models.User.username,
+            func.min(
+                models.ReactionAttempt.reaction_time_ms
+            ).label("best_reaction_time_ms")
+        )
+        .join(
+            models.ReactionAttempt,
+            models.User.id == models.ReactionAttempt.user_id
+        )
+        .group_by(
+            models.User.id,
+            models.User.username
+        )
+        .order_by(
+            func.min(models.ReactionAttempt.reaction_time_ms).asc()
+        )
+        .limit(limit)
+        .all()
+    )
+
+    return [
+        {
+            "rank": index + 1,
+            "username": result.username,
+            "best_reaction_time_ms": result.best_reaction_time_ms
+        }
+        for index, result in enumerate(results)
+    ]
+
+
+#User Performance Dashboard
+@app.get(
+    "/api/dashboard",
+    response_model=schemas.DashboardResponse
+)
+def get_dashboard(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    stats = (
+        db.query(
+            func.count(models.ReactionAttempt.id),
+            func.min(models.ReactionAttempt.reaction_time_ms),
+            func.avg(models.ReactionAttempt.reaction_time_ms)
+        )
+        .filter(models.ReactionAttempt.user_id == current_user.id)
+        .one()
+    )
+
+    recent_attempts = (
+        db.query(models.ReactionAttempt)
+        .filter(models.ReactionAttempt.user_id == current_user.id)
+        .order_by(models.ReactionAttempt.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    return {
+        "total_attempts": stats[0],
+        "best_reaction_time_ms": stats[1],
+        "average_reaction_time_ms": (
+            float(stats[2]) if stats[2] is not None else None
+        ),
+        "recent_attempts": recent_attempts
+    }
 
 
 # CREATE - Add a new item

@@ -64,3 +64,31 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+class ReactionAttemptCreate(BaseModel):
+    reaction_time_ms: int = Field(gt=0, le=60000)
+
+
+class ReactionAttemptResponse(BaseModel):
+    id: int
+    reaction_time_ms: int
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ReactionBestResponse(BaseModel):
+    best_reaction_time_ms: int | None
+
+
+class LeaderboardEntry(BaseModel):
+    rank: int
+    username: str
+    best_reaction_time_ms: int
+
+
+class DashboardResponse(BaseModel):
+    total_attempts: int
+    best_reaction_time_ms: int | None
+    average_reaction_time_ms: float | None
+    recent_attempts: list[ReactionAttemptResponse]
