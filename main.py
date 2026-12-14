@@ -17,9 +17,10 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 logging.basicConfig(filename='server.log', encoding='utf-8', level=logging.DEBUG)
 
-
-# Create all tables in the database
-models.Base.metadata.create_all(bind=engine)
+#Create tables outside the test environment
+#Tests use an isolated SQLite database instead
+if os.getenv("APP_ENV") != "test":
+    models.Base.metadata.create_all(bind=engine)
 
 # Create the FastAPI application
 app = FastAPI()
@@ -371,7 +372,7 @@ def get_dashboard(
 # CREATE - Add a new item
 @app.post("/items/", response_model=schemas.Item)
 def create_item(item: schemas.ItemCreate, db: Session = Depends(get_db)):
-    db_item = models.Item(**item.dict())
+    db_item = models.Item(**item.model_dump())
     db.add(db_item)
     db.commit()
     db.refresh(db_item)
@@ -399,7 +400,7 @@ def update_item(item_id: int, item: schemas.ItemCreate, db: Session = Depends(ge
     if db_item is None:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    for field, value in item.dict().items():
+    for field, value in item.model_dump().items():
         setattr(db_item, field, value)
 
     db.commit()
