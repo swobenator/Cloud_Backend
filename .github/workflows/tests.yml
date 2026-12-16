@@ -1,4 +1,4 @@
-name: Backend Tests
+name: Backend CI and Deployment
 
 on:
   push:
@@ -37,3 +37,18 @@ jobs:
 
       - name: Run automated tests
         run: python -m pytest -v
+
+  deploy:
+    name: Deploy FastAPI to EC2
+    needs: test
+
+    #only deploy after successful tests on a push to main
+    #pull requests and manual test runs never use the EC2 runner
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+    runs-on: [self-hosted, Linux, X64, reactionlab-deploy]
+    timeout-minutes: 10
+
+    steps:
+      - name: Deploy application
+        run: sudo -n /usr/local/sbin/deploy-reactionlab
